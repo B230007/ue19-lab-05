@@ -1,24 +1,60 @@
-name: Build and publish Docker image
+name: Build, scan and publish Docker image
 
+# Se déclenche à chaque push sur la branche main
 on:
   push:
     branches: [ "main" ]
-  workflow_dispatch:
+  workflow_dispatch:   # permet aussi de lancer l'action à la main
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build-and-push:
+  build-scan-push:
     runs-on: ubuntu-latest
+
+    # Droits nécessaires pour publier sur GitHub Packages (ghcr.io)
     permissions:
       contents: read
       packages: write
+
     steps:
       - name: Checkout du code
         uses: actions/checkout@v4
 
+      # 1) Build de l'image en local (sans la publier)
+      - name: Build de l'image (local)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ue19-lab-05:scan
+
+      # 2) Scan de vulnérabilités avec Trivy AVANT publication
+      - name: Scan de vulnérabilités (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ue19-lab-05:scan
+          format: table
+          output: trivy-report.txt
+          severity: CRITICAL,HIGH,MEDIUM
+          ignore-unfixed: true
+          exit-code: '0'   # mettre '1' pour bloquer la publication si une faille est trouvée
+
+      - name: Affichage du rapport de scan
+        if: always()
+        run: |
+          cat trivy-report.txt
+          {
+            echo "## Rapport de scan Trivy"
+            echo '```'
+            cat trivy-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 3) Publication sur GitHub Packages
       - name: Connexion au GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -26,7 +62,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extraction des métadonnées
+      - name: Extraction des métadonnées (tags, labels)
         id: meta
         uses: docker/metadata-action@v5
         with:
